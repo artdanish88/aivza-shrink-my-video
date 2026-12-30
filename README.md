@@ -4,7 +4,7 @@ A free tool in one HTML file that makes MP4 and MOV videos smaller on your own c
 
 **Much smaller, and in a normal look you often cannot see it. But something is always lost, so check it yourself and keep the original.**
 
-Video about this tool: https://youtu.be/VIDEO_ID
+Video about this tool: https://youtu.be/3YjMiT455bU
 
 ## What it does
 
