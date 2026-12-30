@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shrink my video</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.5 system-ui, "Segoe UI", sans-serif; background: #f4f6fb; color: #17203a; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { margin: 0 0 4px; font-size: 34px; }
+  .sub { margin: 0 0 24px; color: #55607d; }
+  .card { background: #fff; border-radius: 16px; padding: 22px; margin-bottom: 18px; box-shadow: 0 2px 14px rgba(30,50,110,.08); }
+  #drop { border: 3px dashed #9fb0dd; text-align: center; padding: 44px 20px; cursor: pointer; }
+  #drop.over { background: #e8eeff; border-color: #3b63f3; }
+  #drop b { font-size: 22px; display: block; }
+  .choices { display: flex; flex-wrap: wrap; gap: 10px; }
+  .choices button { flex: 1 1 150px; padding: 14px; border-radius: 12px; border: 2px solid #d3dbf2; background: #fff; font: inherit; cursor: pointer; }
+  .choices button.on { border-color: #3b63f3; background: #eaf0ff; font-weight: 600; }
+  .choices small { display: block; color: #55607d; font-weight: 400; }
+  #go { width: 100%; padding: 16px; margin-top: 16px; border: 0; border-radius: 12px; background: #3b63f3; color: #fff; font: 600 19px system-ui; cursor: pointer; }
+  #go:disabled { background: #aab7dd; }
+  progress { width: 100%; height: 16px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  video { width: 100%; border-radius: 10px; background: #000; }
+  .big { font-size: 26px; font-weight: 700; }
+  a.save { display: block; text-align: center; padding: 16px; margin-top: 16px; border-radius: 12px; background: #12915a; color: #fff; font-weight: 600; text-decoration: none; }
+  .err { color: #b3261e; font-weight: 600; }
+  [hidden] { display: none !important; }
+  #stage { position: relative; overflow: hidden; border-radius: 10px; background: #000; cursor: crosshair; }
+  #stage video { display: block; border-radius: 0; transition: none; } #cmpA { position: absolute; inset: 0; height: 100%; }
+  #line { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #fff; box-shadow: 0 0 6px #000; pointer-events: none; }
+  label { display: block; margin-top: 10px; } input[type=range] { width: 75%; vertical-align: middle; } select { font: inherit; }
+  input[type=number] { width: 90px; font: inherit; padding: 4px 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Shrink my video</h1>
+  <p class="sub">Your video never leaves this computer.</p>
+
+  <div class="card" id="drop">
+    <b>Drop a video here</b>or click to choose one (MP4 or MOV)
+    <input type="file" id="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" hidden>
+  </div>
+
+  <div class="card" id="options" hidden>
+    <p id="info"></p>
+    <div class="choices" id="choices">
+      <button data-mb="0" class="on">Looks the same<small>smaller, same picture size</small></button>
+      <button data-mb="20">20 MB<small>Discord, free</small></button>
+      <button data-mb="25">25 MB<small>Email (Gmail)</small></button>
+      <button data-mb="64">64 MB<small>WhatsApp</small></button>
+      <button data-mb="custom">Other: <input type="number" id="mb" min="1" value="10"> MB</button>
+    </div>
+    <button id="go">Make it smaller</button>
+  </div>
+
+  <div class="card" id="work" hidden>
+    <p id="status">Working...</p>
+    <progress id="bar" max="1" value="0"></progress>
+  </div>
+  <div class="card err" id="error" hidden></div>
+
+  <div class="card" id="result" hidden>
+    <div class="two">
+      <div><div>Before</div><div class="big" id="sizeA"></div><video id="vidA" controls></video></div>
+      <div><div>After</div><div class="big" id="sizeB"></div><video id="vidB" controls></video></div>
+    </div>
+    <p id="summary"></p>
+    <h3>Check it yourself</h3>
+    <p>Left of the line is the original, right of it the small one. Pull the line and zoom in.</p>
+    <div id="stage"><video id="cmpB" muted playsinline></video><video id="cmpA" muted playsinline></video><i id="line"></i></div>
+    <label>Line <input type="range" id="split" min="0" max="100" value="50"></label>
+    <label>Moment <input type="range" id="time" min="0" max="1000" value="300"></label>
+    <label>Zoom <select id="zoom"><option value="1">whole picture</option><option value="3">3 x</option><option value="6">6 x</option></select> then click into the picture where you want to look</label>
+    <a class="save" id="save">Save the smaller video</a>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const mbText = n => (n / 1e6).toFixed(n < 1e7 ? 2 : 1) + " MB";
+let file = null, movie = null, choice = "0";
+
+/* ---------- page ---------- */
+$("drop").onclick = () => $("file").click();
+$("file").onchange = e => e.target.files[0] && open(e.target.files[0]);
+["dragover", "dragenter"].forEach(n => addEventListener(n, e => { e.preventDefault(); $("drop").classList.add("over"); }));
+["dragleave", "drop"].forEach(n => addEventListener(n, e => { e.preventDefault(); $("drop").classList.remove("over"); }));
+addEventListener("drop", e => e.dataTransfer.files[0] && open(e.dataTransfer.files[0]));
+$("choices").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  [...$("choices").children].forEach(x => x.classList.toggle("on", x === b)); choice = b.dataset.mb;
+};
+function fail(msg) { $("work").hidden = true; $("error").hidden = false; $("error").textContent = msg; $("go").disabled = false; }
+
+async function open(f) {
+  file = f; $("error").hidden = true; $("result").hidden = true;
+  if (!("VideoEncoder" in window)) return fail("This browser cannot shrink videos. Please open this page in a current Chrome or Edge.");
+  try { movie = await readMovie(f); } catch (e) { console.error(e); return fail("I could not read this file. Please use an MP4 or MOV video. (" + e.message + ")"); }
+  const v = movie.video;
+  $("info").textContent = `${f.name}: ${mbText(f.size)}, ${v.turned ? v.height : v.width} x ${v.turned ? v.width : v.height}, ${Math.round(movie.duration)} seconds`;
+  $("options").hidden = false;
+}
+
+$("go").onclick = async () => {
+  $("go").disabled = true; $("error").hidden = true; $("result").hidden = true; $("work").hidden = false;
+  const mb = choice === "0" ? 0 : choice === "custom" ? +$("mb").value : +choice;
+  const t0 = performance.now();
+  try {
+    const out = await shrink(mb, p => {
+      $("bar").value = p; const s = (performance.now() - t0) / 1000;
+      $("status").textContent = `Working... ${Math.round(p * 100)}%` + (p > .05 ? `, about ${Math.ceil(s / p - s)} seconds left` : "");
+    });
+    $("vidA").src = URL.createObjectURL(file); $("vidB").src = URL.createObjectURL(out.blob);
+    $("sizeA").textContent = mbText(file.size); $("sizeB").textContent = mbText(out.blob.size);
+    $("summary").textContent = `${Math.round(100 - out.blob.size / file.size * 100)}% smaller. ${out.width} x ${out.height}. Done in ${Math.round((performance.now() - t0) / 1000)} seconds. ${mb ? "" : testNote}`;
+    startCompare(); $("save").href = $("vidB").src; $("save").download = file.name.replace(/\.\w+$/, "") + "-small.mp4";
+    $("work").hidden = true; $("result").hidden = false; window.lastResult = out;
+  } catch (e) { if (e instanceof Note) fail(e.message); else { console.error(e); fail("Something went wrong: " + e.message); } }
+  $("go").disabled = false;
+};
+
+/* ---------- compare: same moment, same place, one line between ---------- */
+let spot = [50, 50];
+function drawCompare() {
+  const z = +$("zoom").value, p = +$("split").value; $("line").style.left = p + "%";
+  for (const id of ["cmpA", "cmpB"]) { $(id).style.transformOrigin = `${spot[0]}% ${spot[1]}%`; $(id).style.transform = `scale(${z})`; }
+  // the cut line has to stay on the slider also when the picture is enlarged
+  const inPicture = spot[0] + (p - spot[0]) / z; $("cmpA").style.clipPath = `inset(0 ${100 - inPicture}% 0 0)`;
+}
+$("split").oninput = $("zoom").onchange = drawCompare;
+$("time").oninput = () => { for (const id of ["cmpA", "cmpB"]) if ($(id).duration) $(id).currentTime = Math.min(movie.duration - 0.05, movie.duration * $("time").value / 1000); };
+$("stage").onclick = e => { const r = $("stage").getBoundingClientRect(), z = +$("zoom").value, x = (e.clientX - r.left) / r.width * 100, y = (e.clientY - r.top) / r.height * 100; if (z === 1) spot = [x, y]; else spot = [spot[0] + (x - 50) / (z - 1) , spot[1] + (y - 50) / (z - 1)].map(v => Math.max(0, Math.min(100, v))); drawCompare(); };
+function startCompare() { for (const [id, from] of [["cmpA", "vidA"], ["cmpB", "vidB"]]) { $(id).src = $(from).src; $(id).onloadedmetadata = () => $("time").oninput(); } drawCompare(); }
+
+/* ---------- reading MP4 / MOV ---------- */
+async function readMovie(f) {
+  let pos = 0, moov = null;
+  while (pos < f.size) {
+    const h = new DataView(await f.slice(pos, pos + 16).arrayBuffer());
+    if (h.byteLength < 8) break;
+    let size = h.getUint32(0); const type = fourcc(h, 4);
+    if (size === 1) size = Number(h.getBigUint64(8)); if (size === 0) size = f.size - pos;
+    if (type === "moov") { moov = await f.slice(pos, pos + size).arrayBuffer(); break; }
+    if (size < 8) break; pos += size;
+  }
+  if (!moov) throw new Error("no video index found");
+  const dv = new DataView(moov), tracks = [];
+  for (const t of boxes(dv, 8, dv.byteLength)) if (t.type === "trak") { const x = readTrack(dv, t); if (x) tracks.push(x); }
+  const video = tracks.find(t => t.kind === "vide"), audio = tracks.find(t => t.kind === "soun");
+  if (!video) throw new Error("no picture track");
+  // a trimmed video only hides its start or end: keep what the note says should be shown
+  const mv = find(dv, { body: 8, end: dv.byteLength }, "mvhd"), movieScale = dv.getUint32(mv.body + (dv.getUint8(mv.body) === 1 ? 20 : 12));
+  for (const t of [video, audio]) {
+    if (!t) continue; const last = t.samples[t.samples.length - 1], all = last.dts + last.dur, e = t.edit;
+    t.from = e ? e.start : 0; t.to = e && e.length ? Math.min(all + 1e9, e.start + e.length / movieScale * t.scale) : Infinity;
+    t.shown = t.samples.filter(s => { const p = s.dts + s.cts, eps = s.dur * 0.01; return t.kind === "vide" ? p >= t.from - eps && p < t.to - eps : p + s.dur > t.from + eps && p < t.to - eps; });
+  }
+  const pts = video.shown.map(s => s.dts + s.cts).sort((a, b) => a - b);
+  return { video, audio, duration: (pts[pts.length - 1] + video.shown[video.shown.length - 1].dur - video.from) / video.scale };
+}
+function fourcc(dv, p) { return String.fromCharCode(dv.getUint8(p), dv.getUint8(p + 1), dv.getUint8(p + 2), dv.getUint8(p + 3)); }
+function* boxes(dv, from, to) {
+  while (from + 8 <= to) {
+    let size = dv.getUint32(from), head = 8; const type = fourcc(dv, from + 4);
+    if (size === 1) { size = Number(dv.getBigUint64(from + 8)); head = 16; } if (size === 0) size = to - from;
+    if (size < 8) return; yield { type, start: from, body: from + head, end: Math.min(to, from + size) }; from += size;
+  }
+}
+function find(dv, box, path) {
+  let cur = box;
+  for (const name of path.split("/")) { let hit = null; for (const b of boxes(dv, cur.body, cur.end)) if (b.type === name) { hit = b; break; } if (!hit) return null; cur = hit; }
+  return cur;
+}
+function readTrack(dv, trak) {
+  const hdlr = find(dv, trak, "mdia/hdlr"), kind = fourcc(dv, hdlr.body + 8);
+  if (kind !== "vide" && kind !== "soun") return null;
+  const mdhd = find(dv, trak, "mdia/mdhd"), scale = dv.getUint32(mdhd.body + (dv.getUint8(mdhd.body) === 1 ? 20 : 12));
+  const stbl = find(dv, trak, "mdia/minf/stbl"), get = n => find(dv, stbl, n);
+  const stsd = get("stsd"), entry = [...boxes(dv, stsd.body + 8, stsd.end)][0];
+  const tr = { kind, scale, format: entry.type, samples: [] };
+  const tk = find(dv, trak, "tkhd"), mx = tk.body + (dv.getUint8(tk.body) === 1 ? 52 : 40); tr.matrix = new Uint8Array(dv.buffer.slice(mx, mx + 36)); // how the picture is turned
+  tr.turned = kind === "vide" && dv.getInt32(mx) === 0;
+  const elst = find(dv, trak, "edts/elst");
+  if (elst) { const wideE = dv.getUint8(elst.body) === 1, row = wideE ? 20 : 12; for (let i = 0, p = elst.body + 8; i < dv.getUint32(elst.body + 4); i++, p += row) { const length = wideE ? Number(dv.getBigUint64(p)) : dv.getUint32(p), start = wideE ? Number(dv.getBigInt64(p + 8)) : dv.getInt32(p + 4); if (start >= 0) { tr.edit = { start, length }; break; } } }
+  // sample tables
+  const stsz = get("stsz"), fixed = dv.getUint32(stsz.body + 4), n = dv.getUint32(stsz.body + 8);
+  const co = get("stco") || get("co64"), wide = co.type === "co64", stsc = get("stsc"), stts = get("stts"), ctts = get("ctts"), stss = get("stss");
+  const sizes = i => fixed || dv.getUint32(stsz.body + 12 + i * 4);
+  const keys = stss ? new Set(Array.from({ length: dv.getUint32(stss.body + 4) }, (_, i) => dv.getUint32(stss.body + 8 + i * 4) - 1)) : null;
+  const nCo = dv.getUint32(co.body + 4), nSc = dv.getUint32(stsc.body + 4);
+  let s = 0, sc = 0;
+  for (let c = 0; c < nCo && s < n; c++) {
+    while (sc + 1 < nSc && dv.getUint32(stsc.body + 8 + (sc + 1) * 12) <= c + 1) sc++;
+    let off = wide ? Number(dv.getBigUint64(co.body + 8 + c * 8)) : dv.getUint32(co.body + 8 + c * 4);
+    for (let k = dv.getUint32(stsc.body + 8 + sc * 12 + 4); k-- && s < n; s++) { const size = sizes(s); tr.samples.push({ off, size, key: !keys || keys.has(s), cts: 0 }); off += size; }
+  }
+  let i = 0, t = 0;
+  for (let e = 0, m = dv.getUint32(stts.body + 4); e < m; e++) { let cnt = dv.getUint32(stts.body + 8 + e * 8), d = dv.getUint32(stts.body + 12 + e * 8); while (cnt-- && i < n) { tr.samples[i].dts = t; tr.samples[i++].dur = d; t += d; } }
+  if (ctts) { i = 0; for (let e = 0, m = dv.getUint32(ctts.body + 4); e < m; e++) { let cnt = dv.getUint32(ctts.body + 8 + e * 8), d = dv.getInt32(ctts.body + 12 + e * 8); while (cnt-- && i < n) tr.samples[i++].cts = d; } }
+  // codec details
+  if (kind === "vide") {
+    tr.width = dv.getUint16(entry.body + 24); tr.height = dv.getUint16(entry.body + 26);
+    const hex = b => b.toString(16).padStart(2, "0"), sub = [...boxes(dv, entry.body + 78, entry.end)], cfg = sub.find(b => ["avcC", "hvcC", "av1C", "vpcC"].includes(b.type));
+    if (!cfg) throw new Error("unknown video type " + entry.type);
+    const b = i => dv.getUint8(cfg.body + i);
+    tr.description = new Uint8Array(dv.buffer.slice(cfg.body, cfg.end));
+    tr.colorSpace = readColour(dv, sub, cfg);
+    if (cfg.type === "avcC") tr.codec = "avc1." + hex(b(1)) + hex(b(2)) + hex(b(3));
+    else if (cfg.type === "hvcC") {
+      let compat = dv.getUint32(cfg.body + 2), rev = 0; for (let k = 0; k < 32; k++) { rev = (rev << 1) | (compat & 1); compat >>>= 1; }
+      tr.codec = `hvc1.${["", "A", "B", "C"][b(1) >> 6]}${b(1) & 31}.${(rev >>> 0).toString(16)}.${b(1) & 32 ? "H" : "L"}${b(12)}.${hex(b(6))}`;
+    } else if (cfg.type === "av1C") { tr.codec = `av01.${b(1) >> 5}.${String(b(1) & 31).padStart(2, "0")}M.${b(2) & 64 ? "10" : "08"}`; tr.description = undefined; }
+    else { tr.codec = `vp09.${hex(b(4))}.${hex(b(5))}.${hex(b(6) >> 4)}`; tr.description = undefined; }
+  } else { tr.entry = new Uint8Array(dv.buffer.slice(entry.start, entry.end)); }
+  return tr;
+}
+
+/* The colour note: full range (0-255) or video range (16-235), and which colour recipe. Without it dark parts turn black. */
+function readColour(dv, sub, cfg) {
+  const P = { 1: "bt709", 5: "bt470bg", 6: "smpte170m", 9: "bt2020", 12: "smpte432" }, T = { 1: "bt709", 6: "smpte170m", 13: "iec61966-2-1", 16: "pq", 18: "hlg" }, M = { 1: "bt709", 5: "bt470bg", 6: "smpte170m", 9: "bt2020-ncl" };
+  const make = (p, t, m, full) => { const o = { fullRange: !!full, primaries: P[p] || "bt709", transfer: T[t] || "bt709", matrix: M[m] || "bt709" }; if (o.matrix === "bt470bg") o.matrix = "smpte170m"; return o; }; // an incomplete note is thrown away by the browser, so fill the gaps
+  const colr = sub.find(b => b.type === "colr");
+  if (colr && fourcc(dv, colr.body) === "nclx") return make(dv.getUint16(colr.body + 4), dv.getUint16(colr.body + 6), dv.getUint16(colr.body + 8), dv.getUint8(colr.body + 10) >> 7);
+  if (cfg.type !== "avcC") return undefined;
+  try {
+    const len = dv.getUint16(cfg.body + 6), raw = []; for (let i = 0; i < len; i++) { const x = dv.getUint8(cfg.body + 8 + i); if (x === 3 && i > 1 && raw.length > 1 && dv.getUint8(cfg.body + 7 + i) === 0 && dv.getUint8(cfg.body + 6 + i) === 0) continue; raw.push(x); }
+    let p = 8; const bit = () => (raw[p >> 3] >> (7 - (p++ & 7))) & 1, bits = n => { let v = 0; while (n--) v = v * 2 + bit(); return v; }, ue = () => { let z = 0; while (!bit() && z < 32) z++; return (1 << z) - 1 + bits(z); }, se = ue;
+    const profile = bits(8); bits(16); ue();
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128].includes(profile)) { const cf = ue(); if (cf === 3) bit(); ue(); ue(); bit(); if (bit()) return undefined; }
+    ue(); const poc = ue(); if (poc === 0) ue(); else if (poc === 1) { bit(); se(); se(); for (let n = ue(); n--;) se(); }
+    ue(); bit(); ue(); ue(); if (!bit()) bit(); bit(); if (bit()) { ue(); ue(); ue(); ue(); }
+    if (!bit()) return undefined; // no colour note at all
+    if (bit() && bits(8) === 255) bits(32); if (bit()) bit();
+    if (!bit()) return undefined;
+    bits(3); const full = bit(); if (bit()) return make(bits(8), bits(8), bits(8), full); return make(0, 0, 0, full);
+  } catch (e) { return undefined; }
+}
+
+/* ---------- making it smaller ---------- */
+async function shrink(mb, progress) {
+  if (mb && file.size <= mb * 1e6) throw new Note(`Nothing to do: your video is ${mbText(file.size)}, that already fits into ${mb} MB. Send it as it is.`);
+  let out = await encodeOnce(mb, progress, 1), fix = 1;
+  for (let i = 0; mb && out.blob.size > mb * 1e6 && i < 4; i++) { fix *= mb * 1e6 / out.blob.size * 0.96; $("status").textContent = "A little too big, trying again..."; out = await encodeOnce(mb, progress, fix); }
+  if (mb && out.blob.size > mb * 1e6) throw new Note(`I could not get this video under ${mb} MB. Please choose a bigger size or cut the video.`);
+  if (out.blob.size > file.size * 0.95) throw new Note("This video is already packed as tightly as this page can do it. Making it again would only lose quality. Send it as it is, or choose a size in MB.");
+  return out;
+}
+class Note extends Error {}
+
+/* "Looks the same": try short pieces at different strengths, compare them with the original, take the weakest rate that passes */
+const LIMIT = 0.965; let testNote = "";
+async function measureRate(W, H, fps, origRate) {
+  const v = movie.video, pieces = [], len = Math.min(Math.round(fps * 1.5), v.shown.length), skip = Math.round(fps * 0.5);
+  for (const at of v.shown.length < fps * 6 ? [0.3] : [0.08, 0.35, 0.62, 0.9]) {
+    const first = Math.min(Math.floor(v.shown.length * at), v.shown.length - len), a = v.samples.indexOf(v.shown[first]); let k = a; while (k > 0 && !v.samples[k].key) k--;
+    const t0 = Math.round((v.samples[a].dts + v.samples[a].cts) / v.scale * 1e6), frames = [], waits = [];
+    const dec = new VideoDecoder({ error: () => {}, output: f => { if (f.timestamp >= t0 - 500 && frames.length < len) waits.push((async () => { const o = { t: f.timestamp, format: f.format, w: f.visibleRect.width, h: f.visibleRect.height, cs: f.colorSpace.toJSON() }; o.buf = new Uint8Array(f.allocationSize()); frames.push(o); o.layout = await f.copyTo(o.buf); f.close(); })()); else f.close(); } });
+    dec.configure({ codec: v.codec, codedWidth: v.width, codedHeight: v.height, description: v.description, colorSpace: v.colorSpace });
+    for (let i = k; i < v.samples.length && i < a + len + 8; i++) { const s = v.samples[i]; dec.decode(new EncodedVideoChunk({ type: s.key ? "key" : "delta", timestamp: Math.round((s.dts + s.cts) / v.scale * 1e6), data: await file.slice(s.off, s.off + s.size).arrayBuffer() })); while (dec.decodeQueueSize > 8) await new Promise(r => setTimeout(r, 1)); }
+    await dec.flush(); await Promise.all(waits); dec.close(); frames.sort((x, y) => x.t - y.t);
+    if (frames.length && !["I420", "NV12", "I420A"].includes(frames[0].format)) return W * H * fps * 0.25; // 10-bit video: no test, take a generous rate
+    pieces.push(frames);
+  }
+  const steps = []; for (let b = 0.04; b * W * H * fps < origRate; b *= 1.3) steps.push(b * W * H * fps);
+  let lo = 0, hi = steps.length; const log = [];
+  while (lo < hi) { // smallest step that passes in every piece
+    const mid = lo + hi >> 1; let worst = 1; $("status").textContent = `Testing how small it can be... ${(steps[mid] / 1e6).toFixed(1)} Mbit/s`;
+    for (const p of pieces) { worst = Math.min(worst, await tryPiece(p, steps[mid], W, H, fps, skip)); if (worst < LIMIT) break; }
+    log.push([+(steps[mid] / 1e6).toFixed(2), +worst.toFixed(4)]); if (worst >= LIMIT) hi = mid; else lo = mid + 1;
+  }
+  window.lastTest = log; console.log("test " + JSON.stringify(log));
+  testNote = "The test found no big difference. Test pictures are not eyes: check it below before you delete the original.";
+  if (lo < steps.length) return steps[lo];
+  // nothing passed: more megabytes do not always help. Take the smallest size after which it stops getting better, and say so
+  const tries = []; for (let r = W * H * fps * 0.05; r < origRate * 0.8; r *= 2) { let score = 0; $("status").textContent = `No size passes the test, looking for the best one... ${(r / 1e6).toFixed(1)} Mbit/s`; for (const p of pieces) score += await tryPiece(p, r, W, H, fps, skip) / pieces.length; tries.push([r, score]); }
+  if (!tries.length) throw new Note("I tested this video: it is already packed tightly. Any smaller copy would look worse. Send it as it is, or choose a size in MB.");
+  console.log("best " + JSON.stringify(tries)); const best = Math.max(...tries.map(t => t[1])), pick = tries.find(t => t[1] >= best - 0.005);
+  testNote = "Honest note: a small difference is left. Look at fine patterns and dark parts before you delete the original.";
+  return pick[0];
+}
+async function tryPiece(frames, bitrate, W, H, fps, skip) {
+  let sum = [], i = 0; const jobs = [];
+  const dec = new VideoDecoder({ error: () => {}, output: f => { const n = i++, o = frames[n]; if (n >= skip && n % 3 === 0 && o) jobs.push((async () => { const b = new Uint8Array(f.allocationSize()), l = await f.copyTo(b); f.close(); sum.push(sameness(o.buf, o.layout[0], b, l[0], W, H)); })()); else f.close(); } });
+  const enc = new VideoEncoder({ error: () => {}, output: (c, m) => { if (m && m.decoderConfig) dec.configure(m.decoderConfig); dec.decode(c); } });
+  enc.configure({ codec: "avc1.640034", width: W, height: H, bitrate: Math.round(bitrate), framerate: fps, latencyMode: "quality", avc: { format: "avc" } });
+  for (const [n, o] of frames.entries()) { const f = new VideoFrame(o.buf, { format: o.format, codedWidth: o.w, codedHeight: o.h, layout: o.layout, timestamp: o.t, colorSpace: o.cs }); enc.encode(f, { keyFrame: n === 0 }); f.close(); while (enc.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 1)); }
+  await enc.flush(); await dec.flush(); await Promise.all(jobs); enc.close(); dec.close();
+  return sum.reduce((a, b) => a + b, 0) / sum.length;
+}
+/* 1 = the same picture. Compares brightness, contrast and pattern in small squares of the half-size picture (SSIM)
+   and returns the weakest tenth of the squares, because the eye goes to the worst place, not to the average. */
+function sameness(a, la, b, lb, W, H) {
+  const list = [];
+  for (let y = 0; y + 16 <= H; y += 16) for (let x = 0; x + 16 <= W; x += 16) {
+    let sa = 0, sb = 0, aa = 0, bb = 0, ab = 0;
+    for (let j = 0; j < 16; j += 2) {
+      let p = la.offset + (y + j) * la.stride + x, q = lb.offset + (y + j) * lb.stride + x; const p2 = p + la.stride, q2 = q + lb.stride;
+      for (let i = 0; i < 16; i += 2) { const s = (a[p + i] + a[p + i + 1] + a[p2 + i] + a[p2 + i + 1]) / 4, t = (b[q + i] + b[q + i + 1] + b[q2 + i] + b[q2 + i + 1]) / 4; sa += s; sb += t; aa += s * s; bb += t * t; ab += s * t; }
+    }
+    const va = aa - sa * sa / 64, vb = bb - sb * sb / 64, c = ab - sa * sb / 64;
+    list.push((2 * sa * sb / 64 + 416) * (2 * c + 3744) / ((sa * sa / 64 + sb * sb / 64 + 416) * (va + vb + 3744)));
+  }
+  return list.sort((x, y) => x - y)[Math.floor(list.length / 10)];
+}
+
+async function encodeOnce(mb, progress, fix) {
+  const { video: v, audio, duration } = movie, fps = v.shown.length / duration, showFrom = Math.round(v.from / v.scale * 1e6), showTo = v.to / v.scale * 1e6;
+  const copyAudio = audio && audio.format === "mp4a", audioBytes = copyAudio ? audio.shown.reduce((a, s) => a + s.size, 0) : 0;
+  const origRate = v.shown.reduce((a, s) => a + s.size, 0) * 8 / duration;
+  let W = v.width, H = v.height, rate;
+  if (!mb) rate = await measureRate(W, H, fps, origRate);
+  else {
+    rate = (mb * 1e6 * 0.95 - audioBytes) * 8 / duration;
+    if (rate < 50000) throw new Error("this video is too long for that size. Please choose a bigger size.");
+    rate = Math.min(rate, origRate) * fix;
+    for (const h of [1080, 720, 540, 360]) { if (rate / (W * H * fps) >= 0.05) break; if (h < Math.min(v.width, v.height)) { const k = h / Math.min(v.width, v.height); W = v.width * k; H = v.height * k; } }
+  }
+  W = Math.round(W / 2) * 2; H = Math.round(H / 2) * 2;
+
+  let config = null;
+  for (const codec of ["avc1.640034", "avc1.64002A", "avc1.4D002A", "avc1.42E02A"]) {
+    const c = { codec, width: W, height: H, bitrate: Math.round(rate), framerate: fps, latencyMode: "quality", avc: { format: "avc" } };
+    if ((await VideoEncoder.isConfigSupported(c)).supported) { config = c; break; }
+  }
+  if (!config) throw new Error("this browser cannot make MP4 (H.264) video.");
+  const dconf = { codec: v.codec, codedWidth: v.width, codedHeight: v.height, description: v.description, colorSpace: v.colorSpace };
+  if (!(await VideoDecoder.isConfigSupported(dconf)).supported) throw new Error("this browser cannot open this kind of video (" + v.codec + ").");
+
+  const chunks = []; let avcC = null, error = null, done = 0, lastKey = -1e9;
+  const canvas = W !== v.width || H !== v.height ? new OffscreenCanvas(W, H) : null, ctx = canvas && canvas.getContext("2d");
+  if (ctx) ctx.imageSmoothingQuality = "high";
+  const enc = new VideoEncoder({
+    error: e => error = e,
+    output: (c, meta) => { if (meta && meta.decoderConfig) avcC = new Uint8Array(meta.decoderConfig.description); const d = new Uint8Array(c.byteLength); c.copyTo(d); chunks.push({ data: d, t: c.timestamp, key: c.type === "key" }); }
+  });
+  enc.configure(config);
+  const dec = new VideoDecoder({
+    error: e => error = e,
+    output: frame => {
+      if (frame.timestamp < showFrom - 500 || frame.timestamp >= showTo - 500) { frame.close(); return; } // the hidden part
+      let f; const timestamp = frame.timestamp - showFrom;
+      if (canvas) { ctx.drawImage(frame, 0, 0, W, H); f = new VideoFrame(canvas, { timestamp }); } else f = new VideoFrame(frame, { timestamp });
+      frame.close();
+      const key = f.timestamp - lastKey >= 2e6; if (key) lastKey = f.timestamp;
+      enc.encode(f, { keyFrame: key }); f.close(); progress(++done / v.shown.length);
+    }
+  });
+  dec.configure(dconf);
+  let buf = null, bufFrom = 0;
+  for (const s of v.samples) {
+    if (error) throw error;
+    if (!buf || s.off < bufFrom || s.off + s.size > bufFrom + buf.byteLength) { bufFrom = s.off; buf = await file.slice(s.off, s.off + Math.max(s.size, 8e6)).arrayBuffer(); }
+    dec.decode(new EncodedVideoChunk({ type: s.key ? "key" : "delta", timestamp: Math.round((s.dts + s.cts) / v.scale * 1e6), data: new Uint8Array(buf, s.off - bufFrom, s.size) }));
+    while (dec.decodeQueueSize > 8 || enc.encodeQueueSize > 8) { if (error) throw error; await new Promise(r => setTimeout(r, 1)); }
+  }
+  await dec.flush(); await enc.flush(); if (error) throw error; dec.close(); enc.close();
+
+  let sound = null;
+  if (copyAudio) {
+    sound = [];
+    for (const s of audio.shown) {
+      if (s.off < bufFrom || s.off + s.size > bufFrom + buf.byteLength) { bufFrom = s.off; buf = await file.slice(s.off, s.off + 8e6).arrayBuffer(); }
+      sound.push({ data: new Uint8Array(buf.slice(s.off - bufFrom, s.off - bufFrom + s.size)), dur: s.dur });
+    }
+  }
+  return { blob: writeMp4({ W, H, avcC, chunks, sound, audio, end: duration * 1e6, turn: v.matrix }), width: v.turned ? H : W, height: v.turned ? W : H, bitrate: rate };
+}
+
+/* ---------- writing MP4 ---------- */
+function writeMp4({ W, H, avcC, chunks, sound, audio, end, turn }) {
+  const u8 = (...a) => new Uint8Array(a), u16 = n => u8(n >> 8 & 255, n & 255), u32 = n => u8(n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255), str = s => new TextEncoder().encode(s);
+  const join = parts => { const n = parts.reduce((a, p) => a + p.length, 0), o = new Uint8Array(n); let i = 0; for (const p of parts) { o.set(p, i); i += p.length; } return o; };
+  const box = (t, ...p) => { const b = join(p); return join([u32(b.length + 8), str(t), b]); };
+  const full = (t, v, fl, ...p) => box(t, u32(v << 24 | fl), ...p), zero = n => new Uint8Array(n);
+  const nums = a => { const o = new Uint8Array(a.length * 4), d = new DataView(o.buffer); a.forEach((x, i) => d.setUint32(i * 4, x)); return o; };
+  const matrix = nums([65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824]);
+  const TS = 90000, ticks = us => Math.round(us * TS / 1e6);
+  const vd = chunks.map((c, i) => ticks(i + 1 < chunks.length ? chunks[i + 1].t : Math.max(end, c.t + 1000)) - ticks(c.t));
+  // half-second pieces, picture and sound side by side
+  const vt = { items: chunks, dur: vd, scale: TS, chunkOf: [], offs: [] }, at = sound && { items: sound, dur: sound.map(s => s.dur), scale: audio.scale, chunkOf: [], offs: [] };
+  const order = []; for (const t of [vt, at]) { if (!t) continue; let time = 0, cur = null; t.items.forEach((it, i) => { const slot = Math.floor(time / t.scale * 2); if (!cur || cur.slot !== slot) { cur = { slot, t, items: [] }; t.chunkOf.push(cur); order.push(cur); } cur.items.push(it); time += t.dur[i]; }); t.total = time; }
+  order.sort((a, b) => a.slot - b.slot);
+  const runs = d => { const r = []; for (const x of d) r.length && r[r.length - 1][1] === x ? r[r.length - 1][0]++ : r.push([1, x]); return r; };
+  const trak = (t, id, isV) => {
+    const secs = Math.round(t.total / t.scale * 1000);
+    const tkhd = full("tkhd", 0, 3, u32(0), u32(0), u32(id), u32(0), u32(secs), zero(8), u16(0), u16(0), u16(isV ? 0 : 256), u16(0), isV ? turn : matrix, u32(isV ? W * 65536 : 0), u32(isV ? H * 65536 : 0));
+    const entry = isV ? box("avc1", zero(6), u16(1), zero(16), u16(W), u16(H), u32(0x480000), u32(0x480000), u32(0), u16(1), zero(32), u16(24), u16(65535), box("avcC", avcC)) : audio.entry;
+    const sc = []; t.chunkOf.forEach((c, i) => { if (!sc.length || sc[sc.length - 1][1] !== c.items.length) sc.push([i + 1, c.items.length, 1]); });
+    const rr = runs(t.dur), keys = isV ? t.items.map((x, i) => x.key ? i + 1 : 0).filter(Boolean) : null;
+    const stbl = box("stbl", full("stsd", 0, 0, u32(1), entry), full("stts", 0, 0, u32(rr.length), nums(rr.flat())), ...(keys ? [full("stss", 0, 0, u32(keys.length), nums(keys))] : []),
+      full("stsc", 0, 0, u32(sc.length), nums(sc.flat())), full("stsz", 0, 0, u32(0), u32(t.items.length), nums(t.items.map(x => x.data.length))), full("stco", 0, 0, u32(t.offs.length), nums(t.offs)));
+    return box("trak", tkhd, box("mdia", full("mdhd", 0, 0, u32(0), u32(0), u32(t.scale), u32(t.total), u16(0x55c4), u16(0)), full("hdlr", 0, 0, u32(0), str(isV ? "vide" : "soun"), zero(12), str(isV ? "Video\0" : "Sound\0")),
+      box("minf", isV ? full("vmhd", 0, 1, zero(8)) : full("smhd", 0, 0, zero(4)), box("dinf", full("dref", 0, 0, u32(1), full("url ", 0, 1))), stbl)));
+  };
+  const moov = () => box("moov", full("mvhd", 0, 0, u32(0), u32(0), u32(1000), u32(Math.round(Math.max(vt.total / TS, at ? at.total / at.scale : 0) * 1000)), u32(65536), u16(256), zero(10), matrix, zero(24), u32(3)), trak(vt, 1, true), ...(at ? [trak(at, 2, false)] : []));
+  const ftyp = box("ftyp", str("isom"), u32(512), str("isomiso2avc1mp41"));
+  for (const c of order) c.t.offs.push(0);
+  let pos = ftyp.length + moov().length + 8; for (const t of [vt, at]) if (t) t.offs = [];
+  for (const c of order) { c.t.offs.push(pos); for (const x of c.items) pos += x.data.length; }
+  const body = order.flatMap(c => c.items.map(x => x.data)), len = body.reduce((a, b) => a + b.length, 0);
+  return new Blob([ftyp, moov(), u32(len + 8), str("mdat"), ...body], { type: "video/mp4" });
+}
+</script>
+</body>
+</html>
